@@ -1,0 +1,24 @@
+{
+  "graphql": {
+    "data": {
+      "viewer": {
+        "login": "example-user",
+        "contributionsCollection": {
+          "totalCommitContributions": 0,
+          "totalPullRequestContributions": 0,
+          "totalPullRequestReviewContributions": 0,
+          "totalIssueContributions": 0,
+          "restrictedContributionsCount": 31
+        }
+      },
+      "prsOpened": { "issueCount": 12 },
+      "prsMerged": { "issueCount": 9 },
+      "reviews": { "issueCount": 4 },
+      "issues": { "issueCount": 2 }
+    }
+  },
+  "commitSearch": { "total_count": 57, "incomplete_results": false, "items": [] },
+  "graphqlError": {
+    "errors": [{ "message": "Bad credentials" }]
+  }
+}

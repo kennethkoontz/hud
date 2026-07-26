@@ -1,0 +1,21 @@
+{
+  "name": "hud",
+  "version": "0.1.0",
+  "description": "Terminal dashboard: Claude Code quota, GitHub activity, and machine stats.",
+  "type": "module",
+  "bin": {
+    "hud": "bin/hud.js"
+  },
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md"
+  ],
+  "license": "MIT"
+}

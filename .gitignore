@@ -1,0 +1,5 @@
+node_modules/
+npm-debug.log*
+
+# Machine-local agent settings; never publishable.
+.claude/settings.local.json
