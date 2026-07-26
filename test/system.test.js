@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { parseBattery, parseDf, parseThermal, parseVmStat } from '../src/system/live.js';
 import { classify, parsePs, summarise } from '../src/system/processes.js';
-import { DEFAULT_TTL_MS, cacheFile, isFresh, parseDu } from '../src/system/disk.js';
+import { DEFAULT_TTL_MS, cacheFile, isFresh, mergeStale, parseDu } from '../src/system/disk.js';
 import { formatSystem, systemOk } from '../src/sections/system.js';
 import { BATT_CHARGING, BATT_DISCHARGING, DF, DU, PS, THERM_LIMITED, THERM_NOMINAL, VM_STAT } from './fixtures/macos.js';
 
@@ -99,6 +99,28 @@ test('the cache lives under the tool’s own directory and honours XDG_CACHE_HOM
   assert.equal(cacheFile('/home/dev', {}), '/home/dev/.cache/hud/disk.json');
   assert.equal(cacheFile('/home/dev', { XDG_CACHE_HOME: '/tmp/c' }), '/tmp/c/hud/disk.json');
   assert.ok(DEFAULT_TTL_MS > 0);
+});
+
+test('a timed-out target keeps the previous number instead of caching the failure', () => {
+  const merged = mergeStale(
+    [
+      { label: 'big', bytes: null, note: 'not measured (timed out)' },
+      { label: 'small', bytes: 100, note: null },
+    ],
+    [
+      { label: 'big', bytes: 47000, note: null },
+      { label: 'small', bytes: 90, note: null },
+    ],
+  );
+  assert.equal(merged[0].bytes, 47000);
+  assert.match(merged[0].note, /previous measurement/);
+  assert.equal(merged[1].bytes, 100, 'a fresh measurement is never replaced by an old one');
+});
+
+test('a target with no previous measurement stays unmeasured rather than inventing a number', () => {
+  const merged = mergeStale([{ label: 'new', bytes: null, note: 'not measured (timed out)' }], []);
+  assert.equal(merged[0].bytes, null);
+  assert.match(merged[0].note, /not measured/);
 });
 
 const SECTION = {

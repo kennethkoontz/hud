@@ -30,6 +30,21 @@ export function isFresh(cache, { ttlMs = DEFAULT_TTL_MS, now = Date.now() } = {}
   return Boolean(cache && typeof cache.savedAt === 'number' && now - cache.savedAt < ttlMs);
 }
 
+/**
+ * A target that timed out this run must not overwrite a good number from the last one:
+ * caching the failure would hide the biggest disk consumer for a whole TTL. Keep the
+ * previous figure and say it is old.
+ */
+export function mergeStale(fresh, previous = []) {
+  const prior = new Map(previous.map((t) => [t.label, t]));
+  return fresh.map((t) => {
+    if (t.bytes !== null) return t;
+    const p = prior.get(t.label);
+    if (!p || typeof p.bytes !== 'number') return t;
+    return { ...p, bytes: p.bytes, note: `previous measurement — ${t.note ?? 'not measured'} this run` };
+  });
+}
+
 function readCache(file) {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -98,10 +113,8 @@ export async function collectDisk({
   now = () => Date.now(),
 } = {}) {
   const file = cacheFile(home, env);
-  if (!refresh) {
-    const cached = readCache(file);
-    if (isFresh(cached, { ttlMs, now: now() })) return { ...cached, cached: true };
-  }
+  const previous = readCache(file);
+  if (!refresh && isFresh(previous, { ttlMs, now: now() })) return { ...previous, cached: true };
 
   const exists = (p) => {
     try {
@@ -123,7 +136,7 @@ export async function collectDisk({
   const jobs = simple.map(([label, p]) => measure(label, p, exec, budget));
   if (exists(workspace)) jobs.push(measureNodeModules(workspace, exec, budget));
 
-  const targets = await Promise.all(jobs);
+  const targets = mergeStale(await Promise.all(jobs), previous?.targets ?? []);
   targets.sort((a, b) => (b.bytes ?? -1) - (a.bytes ?? -1));
   const result = { savedAt: now(), targets };
   writeCache(file, result);
