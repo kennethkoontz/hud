@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { parseBattery, parseDf, parseThermal, parseVmStat } from '../src/system/live.js';
 import { classify, parsePs, summarise } from '../src/system/processes.js';
-import { DEFAULT_TTL_MS, cacheFile, isFresh, mergeStale, parseDu } from '../src/system/disk.js';
+import { DEFAULT_TTL_MS, PARTIAL_TTL_MS, cacheFile, isFresh, isPartial, mergeStale, parseDu } from '../src/system/disk.js';
 import { formatSystem, systemOk } from '../src/sections/system.js';
 import { BATT_CHARGING, BATT_DISCHARGING, DF, DU, PS, THERM_LIMITED, THERM_NOMINAL, VM_STAT } from './fixtures/macos.js';
 
@@ -93,6 +93,24 @@ test('cache freshness respects the TTL and rejects a missing cache', () => {
   assert.equal(isFresh({}, { now: 1000 }), false);
   assert.equal(isFresh({ savedAt: 1000 }, { ttlMs: 500, now: 1200 }), true);
   assert.equal(isFresh({ savedAt: 1000 }, { ttlMs: 500, now: 9000 }), false);
+});
+
+test('a survey that left targets unmeasured is retried sooner than a complete one', () => {
+  // A cold `du` that times out writes bytes:null, and a cold cache has no earlier figure
+  // for mergeStale to restore. Trusting that for the full TTL froze "not measured" over
+  // the two biggest targets — the ones the survey exists to report.
+  const partial = { savedAt: 1000, targets: [{ label: 'big', bytes: null }, { label: 'small', bytes: 10 }] };
+  const complete = { savedAt: 1000, targets: [{ label: 'big', bytes: 99 }, { label: 'small', bytes: 10 }] };
+  const opts = { ttlMs: 60_000, partialTtlMs: 5_000 };
+
+  assert.equal(isPartial(partial), true);
+  assert.equal(isPartial(complete), false);
+  assert.equal(isFresh(partial, { ...opts, now: 3_000 }), true, 'still fresh inside the short window');
+  assert.equal(isFresh(partial, { ...opts, now: 30_000 }), false, 'stale well before the full TTL');
+  assert.equal(isFresh(complete, { ...opts, now: 30_000 }), true, 'a complete survey keeps the full TTL');
+  // The short window can only shorten, never extend, the caller's TTL.
+  assert.equal(isFresh(partial, { ttlMs: 1_000, partialTtlMs: 60_000, now: 3_000 }), false);
+  assert.ok(PARTIAL_TTL_MS < DEFAULT_TTL_MS);
 });
 
 test('the cache lives under the tool’s own directory and honours XDG_CACHE_HOME', () => {

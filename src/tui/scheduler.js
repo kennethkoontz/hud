@@ -38,6 +38,8 @@ export function createScheduler({ sources, now, jumpMs = CLOCK_JUMP_MS, backoff 
       lastOkAt: null,
       lastAttemptAt: null,
       dueAt: now, // everything is due on the first tick
+      startedAt: null,
+      forcedAt: null,
     });
   }
   let lastSeen = now;
@@ -61,6 +63,17 @@ export function createScheduler({ sources, now, jumpMs = CLOCK_JUMP_MS, backoff 
     }
   }
 
+  /**
+   * When a fetch lands, decide when the next one is due. A force that arrived *after* this
+   * fetch started asked for data newer than what just landed, so it is honoured now rather
+   * than discarded; anything else waits for `normal`.
+   */
+  function settleDueAt(s, at, normal) {
+    const forcedMidFlight = s.forcedAt !== null && s.startedAt !== null && s.forcedAt >= s.startedAt;
+    s.forcedAt = null;
+    return forcedMidFlight ? at : normal;
+  }
+
   return {
     /** Sources that should be fetched at `at`. Never names one already in flight. */
     due(at) {
@@ -78,6 +91,7 @@ export function createScheduler({ sources, now, jumpMs = CLOCK_JUMP_MS, backoff 
     start(key, at) {
       const s = get(key);
       s.inFlight = true;
+      s.startedAt = at;
       s.lastAttemptAt = at;
     },
 
@@ -89,7 +103,7 @@ export function createScheduler({ sources, now, jumpMs = CLOCK_JUMP_MS, backoff 
       s.failures = 0;
       s.lastOkAt = at;
       s.lastAttemptAt = at;
-      s.dueAt = at + s.intervalMs;
+      s.dueAt = settleDueAt(s, at, at + s.intervalMs);
     },
 
     /** Keeps `data`: the last good value stays on screen, marked stale, with this reason. */
@@ -99,14 +113,23 @@ export function createScheduler({ sources, now, jumpMs = CLOCK_JUMP_MS, backoff 
       s.error = reason;
       s.failures += 1;
       s.lastAttemptAt = at;
-      s.dueAt = at + backoffDelay(s.failures, s.intervalMs, backoff);
+      s.dueAt = settleDueAt(s, at, at + backoffDelay(s.failures, s.intervalMs, backoff));
     },
 
-    /** The `r` key. Clears backoff so a deliberate retry is not held off by past failures. */
+    /**
+     * The `r` key. Clears backoff so a deliberate retry is not held off by past failures.
+     *
+     * A source that is mid-fetch cannot be dispatched again here — `due` refuses to run two
+     * of anything at once — so the request is recorded instead of dropped. The disk survey
+     * takes half a minute, which is exactly when someone reaches for `r`, and silently
+     * eating the keypress leaves them waiting out the full interval for a refresh they
+     * already asked for. `settleDueAt` redeems the request the moment the fetch lands.
+     */
     forceAll(at) {
       for (const s of state.values()) {
         s.failures = 0;
         s.dueAt = at;
+        if (s.inFlight) s.forcedAt = at;
       }
       lastSeen = at;
     },

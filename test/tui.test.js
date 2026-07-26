@@ -244,6 +244,52 @@ test('force-refresh makes everything due and clears accumulated backoff', () => 
   assert.equal(s.get('slow').error, 'network error', 'the reason stays visible until the retry answers');
 });
 
+test('force-refresh pressed during a slow fetch is honoured, not swallowed', () => {
+  // The disk survey takes ~30s. Pressing `r` while it runs used to be dropped on the floor:
+  // `due` will not dispatch a source already in flight, and when the survey landed it
+  // scheduled the next attempt a full interval out — so `r` did nothing for 30 minutes.
+  const t0 = 1_000_000;
+  const s = createScheduler({ sources: [{ key: 'disk', intervalMs: 30 * 60_000 }], now: t0 });
+  s.due(t0);
+  s.start('disk', t0);
+
+  s.forceAll(t0 + 20_000);
+  assert.deepEqual(s.due(t0 + 20_000).keys, [], 'still cannot run two surveys at once');
+
+  s.succeed('disk', { targets: [] }, t0 + 30_000);
+  assert.equal(s.get('disk').dueAt, t0 + 30_000, 'the pending force is redeemed on landing');
+  assert.deepEqual(s.due(t0 + 30_000).keys, ['disk']);
+});
+
+test('a force during a fetch is redeemed after a failure too, and only once', () => {
+  const t0 = 1_000_000;
+  const s = createScheduler({ sources: [{ key: 'disk', intervalMs: 30 * 60_000 }], now: t0 });
+  s.due(t0);
+  s.start('disk', t0);
+  s.forceAll(t0 + 5_000);
+  s.fail('disk', 'timed out', t0 + 10_000);
+  assert.equal(s.get('disk').dueAt, t0 + 10_000, 'a failed forced fetch retries immediately');
+
+  // That force is spent: the retry now schedules normally rather than looping.
+  s.start('disk', t0 + 10_000);
+  s.succeed('disk', { targets: [] }, t0 + 12_000);
+  assert.equal(s.get('disk').dueAt, t0 + 12_000 + 30 * 60_000);
+});
+
+test('a force that lands before the next fetch starts does not double-dispatch it', () => {
+  const t0 = 1_000_000;
+  const s = createScheduler({ sources: [{ key: 'disk', intervalMs: 30 * 60_000 }], now: t0 });
+  s.due(t0);
+  s.start('disk', t0);
+  s.succeed('disk', { targets: [] }, t0 + 1_000);
+  // Force arrives while nothing is running: the ordinary path already covers it.
+  s.forceAll(t0 + 2_000);
+  assert.deepEqual(s.due(t0 + 2_000).keys, ['disk']);
+  s.start('disk', t0 + 2_000);
+  s.succeed('disk', { targets: [] }, t0 + 3_000);
+  assert.equal(s.get('disk').dueAt, t0 + 3_000 + 30 * 60_000, 'no leftover force');
+});
+
 test('the configured cadences are the ones the dashboard advertises', () => {
   assert.deepEqual(INTERVALS, { system: 2_000, claude: 60_000, github: 300_000, disk: 30 * 60_000 });
 });
