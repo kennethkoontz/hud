@@ -3,6 +3,7 @@ import { claudeJson, claudeOk, collectClaude, formatClaude } from './sections/cl
 import { collectGitHub, formatGitHub, githubOk } from './sections/github.js';
 import { collectSystem, formatSystem, systemOk } from './sections/system.js';
 import { discoverConfigDirs } from './claude/profiles.js';
+import { runTui } from './tui/app.js';
 import { errMessage, withTimeout } from './util.js';
 
 const SECTIONS = ['claude', 'github', 'system'];
@@ -15,14 +16,19 @@ const HELP = `hud — Claude quota, GitHub activity, and machine stats in one vi
 Usage:
   hud [section] [options]
 
-Sections:
-  (none)          all three sections
+  With no section on a terminal, hud opens a live dashboard that refreshes itself:
+  machine stats every 2s, Claude quota every 60s, GitHub every 5m, disk usage every 30m.
+  Keys: q (or Ctrl-C) quit, r refresh everything now, ? toggle the key line.
+  Piped or redirected output falls back to the one-shot report.
+
+Sections (always one-shot):
   claude          Claude Code quota per account (session and weekly windows)
   github          your GitHub activity over a window
   system          machine stats: live snapshot, dev processes, disk hogs
 
 Options:
-  --json          structured output instead of the text report
+  --once          print all three sections once and exit, instead of the dashboard
+  --json          structured output instead of the text report (implies --once)
   --days <n>      GitHub window in days (default 7)
   --all-profiles  list every Claude config dir, not one line per account
   --claude-dir <path>
@@ -35,7 +41,7 @@ Options:
 Environment:
   HUD_CLAUDE_CONFIG_DIRS   extra Claude config dirs, ':' or ',' separated
   XDG_CACHE_HOME           where the disk-usage cache lives (default ~/.cache)
-  NO_COLOR                 no effect; hud never emits colour
+  NO_COLOR                 turn off the dashboard's colour; one-shot output never has any
 
 Credentials are read, never written: Claude quota uses the Keychain entry Claude Code
 already created, GitHub uses \`gh auth token\`. hud writes nothing except its own cache.
@@ -50,6 +56,7 @@ export function parseArgs(argv) {
   const opts = {
     section: null,
     json: false,
+    once: false,
     help: false,
     version: false,
     days: 7,
@@ -63,6 +70,7 @@ export function parseArgs(argv) {
     if (a === '--help' || a === '-h') opts.help = true;
     else if (a === '--version' || a === '-V') opts.version = true;
     else if (a === '--json') opts.json = true;
+    else if (a === '--once') opts.once = true;
     else if (a === '--all-profiles') opts.allProfiles = true;
     else if (a === '--refresh') opts.refresh = true;
     else if (a === '--raw') opts.raw = true;
@@ -90,6 +98,14 @@ export function parseArgs(argv) {
   return { opts };
 }
 
+/**
+ * The dashboard is the default, but only when there is a terminal to draw on and nothing
+ * asked for a single answer. Writing escape codes into a pipe or a log file helps nobody.
+ */
+export function wantsDashboard(opts, tty) {
+  return Boolean(tty) && !opts.json && !opts.once && !opts.section;
+}
+
 function extraDirsFromEnv(env) {
   return (env.HUD_CLAUDE_CONFIG_DIRS || '')
     .split(/[:,]/)
@@ -97,7 +113,17 @@ function extraDirsFromEnv(env) {
     .filter(Boolean);
 }
 
-export async function main(argv, { env = process.env, out = console.log, err = console.error, version = '0.1.0' } = {}) {
+export async function main(
+  argv,
+  {
+    env = process.env,
+    out = console.log,
+    err = console.error,
+    version = '0.1.0',
+    tty = Boolean(process.stdout.isTTY),
+    tui = runTui,
+  } = {},
+) {
   const { opts, error } = parseArgs(argv);
   if (error) {
     err(`hud: ${error}`);
@@ -115,6 +141,19 @@ export async function main(argv, { env = process.env, out = console.log, err = c
 
   const home = os.homedir();
   const extraDirs = [...extraDirsFromEnv(env), ...opts.claudeDirs];
+
+  if (wantsDashboard(opts, tty)) {
+    return tui({
+      env,
+      home,
+      version,
+      days: opts.days,
+      allProfiles: opts.allProfiles,
+      extraDirs,
+      refresh: opts.refresh,
+    });
+  }
+
   const wanted = opts.section ? [opts.section] : SECTIONS;
 
   const jobs = {};

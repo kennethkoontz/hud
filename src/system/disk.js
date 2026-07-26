@@ -3,6 +3,8 @@ import path from 'node:path';
 import { run } from '../util.js';
 
 export const DEFAULT_TTL_MS = 12 * 60 * 60 * 1000;
+/** How long a survey that left targets unmeasured is trusted before it is worth redoing. */
+export const PARTIAL_TTL_MS = 5 * 60 * 1000;
 // A cache directory of tens of GB takes ~25s to walk, so the cold-run budget has to clear
 // that or the biggest target — the one the captain most wants to see — is never measured.
 // This cost is paid once per TTL; --refresh doubles it for a deliberate rescan.
@@ -26,8 +28,21 @@ export function cacheFile(home, env = process.env) {
   return path.join(base, 'hud', 'disk.json');
 }
 
-export function isFresh(cache, { ttlMs = DEFAULT_TTL_MS, now = Date.now() } = {}) {
-  return Boolean(cache && typeof cache.savedAt === 'number' && now - cache.savedAt < ttlMs);
+/** True if any target came back unmeasured, so the survey is worth repeating sooner. */
+export function isPartial(cache) {
+  return Boolean(cache?.targets?.some((t) => t.bytes === null));
+}
+
+/**
+ * A survey that measured everything is good for the full TTL. One that did not is only
+ * good for `partialTtlMs`: a `du` that times out writes `bytes: null`, and on a *cold*
+ * cache there is no earlier figure for `mergeStale` to fall back on, so caching that for
+ * the full TTL freezes "not measured" over the two targets the survey exists to report.
+ */
+export function isFresh(cache, { ttlMs = DEFAULT_TTL_MS, partialTtlMs = PARTIAL_TTL_MS, now = Date.now() } = {}) {
+  if (!cache || typeof cache.savedAt !== 'number') return false;
+  const age = now - cache.savedAt;
+  return age < (isPartial(cache) ? Math.min(partialTtlMs, ttlMs) : ttlMs);
 }
 
 /**
@@ -131,7 +146,11 @@ export async function collectDisk({
     ['Docker disk image', dockerImage(home, exists)],
   ].filter(([, p]) => p && exists(p));
 
-  const budget = refresh ? PER_TARGET_TIMEOUT * 2 : PER_TARGET_TIMEOUT;
+  // A first-ever survey gets the same generous budget as `--refresh`. `du` over a large
+  // cache directory measures within a few seconds of PER_TARGET_TIMEOUT, so the normal
+  // budget is a coin toss — and losing it costs nothing when `mergeStale` can fall back on
+  // an earlier figure, but leaves the target permanently unmeasured when it cannot.
+  const budget = refresh || !previous ? PER_TARGET_TIMEOUT * 2 : PER_TARGET_TIMEOUT;
   const workspace = path.join(home, 'workspace');
   const jobs = simple.map(([label, p]) => measure(label, p, exec, budget));
   if (exists(workspace)) jobs.push(measureNodeModules(workspace, exec, budget));
