@@ -26,6 +26,28 @@ undocumented and unversioned; there is no public spec to check against.
   identifiers, or real config-dir names in code, tests, fixtures, or docs. Fixtures use
   `example.com` and `/home/dev`. Sweep before committing.
 
+## The dashboard (`src/tui/`)
+
+Bare `hud` on a TTY is a live full-screen dashboard; everything else is the one-shot report.
+`src/cli.js:wantsDashboard` is the only place that decides.
+
+- Cadences, timeouts, backoff and width thresholds are all in `src/tui/config.js`. Change
+  refresh behaviour there, not in the loop.
+- Only `screen.js` and `app.js` touch the terminal or the clock. `paint.js`, `layout.js` and
+  `scheduler.js` are pure and are where the tests live — keep them that way, or the suite
+  stops passing without a TTY.
+- Lines are built as `{text, style}` segment arrays and coloured last (`paint.js`). Never
+  bake ANSI into a string before measuring or clipping it: escape bytes count as visible
+  width and truncation cuts them in half.
+- **Restoring the terminal is the failure that matters.** `screen.js:restore` is idempotent,
+  writes with `fs.writeSync` (a queued stream write can be lost during `process.on('exit')`),
+  and is wired to `q`, Ctrl-C, SIGINT/SIGTERM/SIGHUP, `uncaughtException` and `exit`. Signal
+  handlers must call `exit` themselves — handling a signal suppresses the default kill.
+- Verify terminal restoration by running it, not by reading it: drive `bin/hud.js` under
+  `script -q /dev/null` and check `stty -a` afterwards reports `icanon` and `echo`. To test
+  SIGWINCH, resize from *outside* the pty's session (`stty -f <pty> rows R cols C`); a
+  background job inside that session cannot do it.
+
 ## Testing
 
 `node --test` (auto-discovery; `node --test test/` fails — Node reads that as a file path).
