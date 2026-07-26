@@ -1,0 +1,54 @@
+{
+  "five_hour": {
+    "utilization": 12,
+    "resets_at": "2030-01-02T06:00:00.000000+00:00",
+    "limit_dollars": null,
+    "used_dollars": null,
+    "remaining_dollars": null
+  },
+  "seven_day": {
+    "utilization": 43,
+    "resets_at": "2030-01-05T11:00:00.000000+00:00"
+  },
+  "seven_day_opus": null,
+  "seven_day_sonnet": {
+    "utilization": 7,
+    "resets_at": "2030-01-05T11:00:00.000000+00:00"
+  },
+  "unreleased_feature_key": null,
+  "extra_usage": {
+    "is_enabled": true,
+    "monthly_limit": 5000,
+    "used_credits": 1250,
+    "utilization": 25,
+    "currency": "USD",
+    "decimal_places": 2,
+    "disabled_reason": null
+  },
+  "limits": [
+    {
+      "kind": "session",
+      "group": "session",
+      "percent": 12,
+      "resets_at": "2030-01-02T06:00:00.000000+00:00",
+      "scope": null,
+      "is_active": true
+    },
+    {
+      "kind": "weekly_all",
+      "group": "weekly",
+      "percent": 43,
+      "resets_at": "2030-01-05T11:00:00.000000+00:00",
+      "scope": null,
+      "is_active": false
+    },
+    {
+      "kind": "weekly_scoped",
+      "group": "weekly",
+      "percent": 3,
+      "resets_at": "2030-01-05T11:00:00.000000+00:00",
+      "scope": { "model": { "id": null, "display_name": "ExampleModel" }, "surface": null },
+      "is_active": false
+    }
+  ]
+}
