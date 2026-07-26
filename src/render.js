@@ -1,6 +1,6 @@
 /** Shared rendering helpers. Everything here returns plain text with no ANSI codes: the
  * one-shot report has to read correctly in a terminal with no colour support, in a pipe,
- * and in a log. The dashboard colours these strings afterwards (see src/tui/paint.js). */
+ * and in a log. The TUI colours its own meters in `src/tui.js`. */
 
 /** ASCII meter, e.g. `[####------]` for 40%. */
 export function bar(percent, width = 20) {
@@ -53,20 +53,6 @@ export function duration(seconds) {
   if (d > 0) return `${d}d ${h}h`;
   if (h > 0) return `${h}h ${m}m`;
   return `${m}m`;
-}
-
-/**
- * How old something is, at a granularity you can watch tick: `3s`, `2m`, `1h 5m`, `2d 3h`.
- * Negative input clamps to `0s` — a clock stepped backwards must not print a negative age.
- */
-export function shortAge(ms) {
-  const s = Math.max(0, Math.round(Number(ms) || 0) / 1000);
-  if (s < 60) return `${Math.floor(s)}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ${m % 60}m`;
-  return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
 /** Collapse `$HOME/x` back to `~/x` so output stays short and machine-agnostic. */

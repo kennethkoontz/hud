@@ -51,7 +51,7 @@ export function requestJson(url, { method = 'GET', headers = {}, body, timeout =
         } catch {
           /* leave null; caller decides whether that is fatal */
         }
-        resolve({ status: res.statusCode, json, raw });
+        resolve({ status: res.statusCode, json, raw, headers: res.headers ?? {} });
       });
     });
     req.on('timeout', () => req.destroy(new Error('request timed out')));

@@ -133,6 +133,9 @@ async function requestCommits(request, headers, since, timeout) {
 
 export function formatGitHub(section) {
   const lines = [`GitHub activity (last ${section.days} day${section.days === 1 ? '' : 's'})`];
+  if (section.loading && section.commits == null && !section.error) {
+    return [...lines, ...indent(['— loading…'])];
+  }
   if (section.error) return [...lines, ...indent([`— ${section.error}`])];
 
   const who = section.login ? ` as ${section.login}` : '';
@@ -160,5 +163,5 @@ export function formatGitHub(section) {
 }
 
 export function githubOk(section) {
-  return !section.error;
+  return !section.error && !section.loading;
 }

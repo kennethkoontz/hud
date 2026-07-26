@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { candidateServices, keychainAccount, serviceForConfigDirString, standardConfigDir } from '../src/claude/keychain.js';
 import { dedupeByAccount, discoverConfigDirs, readIdentity } from '../src/claude/profiles.js';
-import { fetchUsage, parseUsage, planLabel } from '../src/claude/usage.js';
+import { fetchUsage, parseRetryAfter, parseUsage, planLabel, rateLimitMessage } from '../src/claude/usage.js';
 import { claudeOk, collectClaude, formatClaude } from '../src/sections/claude.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -163,6 +163,37 @@ test('fetchUsage turns auth failures into an actionable message', async () => {
     /re-authenticate/,
   );
   await assert.rejects(() => fetchUsage('t', { request: async () => ({ status: 500, json: null }) }), /HTTP 500/);
+  await assert.rejects(
+    () => fetchUsage('t', { request: async () => ({ status: 429, json: null, headers: { 'retry-after': '0' } }) }),
+    (err) => {
+      assert.match(err.message, /rate limited by Anthropic/);
+      assert.equal(err.code, 'RATE_LIMIT');
+      assert.equal(err.retryAfterSec, null); // 0 is unusable
+      return true;
+    },
+  );
+  await assert.rejects(
+    () => fetchUsage('t', { request: async () => ({ status: 429, json: null, headers: { 'retry-after': '90' } }) }),
+    (err) => {
+      assert.equal(err.retryAfterSec, 90);
+      return true;
+    },
+  );
+});
+
+test('parseRetryAfter accepts delta-seconds and ignores zero', () => {
+  assert.equal(parseRetryAfter({ 'retry-after': '0' }), null);
+  assert.equal(parseRetryAfter({ 'retry-after': '42' }), 42);
+  assert.equal(parseRetryAfter(null), null);
+});
+
+test('rateLimitMessage includes the next-try clock time', () => {
+  const now = Date.parse('2030-01-02T12:00:00Z');
+  const until = now + 90_000;
+  const msg = rateLimitMessage(until, now);
+  assert.match(msg, /rate limited by Anthropic/);
+  assert.match(msg, /next try/);
+  assert.match(msg, /in 2m/);
 });
 
 test('fetchUsage sends the OAuth bearer and beta header, and never leaks the token elsewhere', async () => {

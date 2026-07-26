@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { parseArgs } from '../src/cli.js';
+import { parseArgs, parseKey, shouldWatch } from '../src/cli.js';
 import { bar, bytes, duration, percent, resetTime, tildify } from '../src/render.js';
 import { errMessage, withTimeout } from '../src/util.js';
 
@@ -10,10 +10,12 @@ test('bare invocation runs every section', () => {
   assert.equal(opts.section, null);
   assert.equal(opts.json, false);
   assert.equal(opts.days, 7);
+  assert.equal(opts.once, false);
+  assert.equal(opts.interval, 30);
 });
 
 test('each section can be selected on its own', () => {
-  for (const s of ['claude', 'github', 'system']) {
+  for (const s of ['claude', 'codex', 'grok', 'github', 'system']) {
     assert.equal(parseArgs([s]).opts.section, s);
   }
 });
@@ -41,6 +43,54 @@ test('--claude-dir accumulates and requires a value', () => {
 test('flags compose with a section', () => {
   const { opts } = parseArgs(['system', '--json', '--refresh']);
   assert.deepEqual([opts.section, opts.json, opts.refresh], ['system', true, true]);
+});
+
+test('--once and --interval parse, with bounds on the interval', () => {
+  assert.equal(parseArgs(['--once']).opts.once, true);
+  assert.equal(parseArgs(['--interval', '15']).opts.interval, 15);
+  assert.equal(parseArgs(['-n', '5']).opts.interval, 5);
+  assert.equal(parseArgs(['--interval=90']).opts.interval, 90);
+  assert.match(parseArgs(['--interval', '0']).error, /whole number/);
+  assert.match(parseArgs(['--interval', '99999']).error, /whole number/);
+  assert.match(parseArgs(['--interval']).error, /whole number/);
+});
+
+test('--no-color and --color force the colour flag', () => {
+  assert.equal(parseArgs([]).opts.color, null);
+  assert.equal(parseArgs(['--no-color']).opts.color, false);
+  assert.equal(parseArgs(['--no-colour']).opts.color, false);
+  assert.equal(parseArgs(['--color']).opts.color, true);
+});
+
+test('shouldWatch is on for a TTY text run and off for pipes, json, and --once', () => {
+  const base = parseArgs([]).opts;
+  assert.equal(shouldWatch(base, { isTTY: true }), true);
+  assert.equal(shouldWatch(base, { isTTY: false }), false);
+  assert.equal(shouldWatch(parseArgs(['--once']).opts, { isTTY: true }), false);
+  assert.equal(shouldWatch(parseArgs(['--json']).opts, { isTTY: true }), false);
+});
+
+test('parseKey recognises quit, refresh, and scroll bindings', () => {
+  assert.equal(parseKey('q').kind, 'quit');
+  assert.equal(parseKey('\x03').kind, 'quit');
+  assert.equal(parseKey('r').kind, 'refresh');
+  assert.equal(parseKey(' ').kind, 'refresh');
+  assert.deepEqual(parseKey('j'), { kind: 'scroll', delta: 1, n: 1 });
+  assert.deepEqual(parseKey('k'), { kind: 'scroll', delta: -1, n: 1 });
+  assert.equal(parseKey('g').to, 'home');
+  assert.equal(parseKey('G').to, 'end');
+  assert.deepEqual(parseKey('\x1b[A'), { kind: 'scroll', delta: -1, n: 3 });
+  assert.deepEqual(parseKey('\x1b[B'), { kind: 'scroll', delta: 1, n: 3 });
+  assert.equal(parseKey('\x1b[5~').to, 'pageUp');
+  assert.equal(parseKey('\x1b[6~').to, 'pageDown');
+  assert.equal(parseKey('\x04').to, 'halfDown'); // Ctrl+D
+  assert.equal(parseKey('\x15').to, 'halfUp'); // Ctrl+U
+  assert.equal(parseKey('\x1b').kind, 'incomplete');
+  // SGR mouse wheel: button 64 up, 65 down.
+  const wheelUp = '\x1b[<64;1;1M';
+  const wheelDown = '\x1b[<65;1;1M';
+  assert.deepEqual(parseKey(wheelUp), { kind: 'scroll', delta: -3, n: wheelUp.length });
+  assert.deepEqual(parseKey(wheelDown), { kind: 'scroll', delta: 3, n: wheelDown.length });
 });
 
 test('help and version short-circuit', () => {

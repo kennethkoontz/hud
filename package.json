@@ -1,7 +1,7 @@
 {
   "name": "hud",
   "version": "0.1.0",
-  "description": "Terminal dashboard: Claude Code quota, GitHub activity, and machine stats.",
+  "description": "Terminal dashboard: Claude + Codex + Grok quota, GitHub activity, and machine stats.",
   "type": "module",
   "bin": {
     "hud": "bin/hud.js"

@@ -10,6 +10,16 @@ const FAMILIES = [
     label: 'Claude Code',
     match: (argv, name) => name === 'claude' || /[/.]claude\b/.test(argv) || /claude[-_]code/i.test(argv),
   },
+  {
+    key: 'grok',
+    label: 'Grok',
+    match: (argv, name) => name === 'grok' || /[/.]grok\b/.test(argv),
+  },
+  {
+    key: 'codex',
+    label: 'Codex',
+    match: (argv, name) => name === 'codex' || /[/.]codex\b/.test(argv),
+  },
   { key: 'docker', label: 'Docker', match: (argv, name) => /docker/i.test(name) || /com\.docker/.test(argv) },
   { key: 'node', label: 'node', match: (argv, name) => name === 'node' || name === 'bun' || name === 'deno' },
 ];

@@ -4,49 +4,46 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 
 ## Facts that are not derivable from any public documentation
 
-These were recovered by reading the strings of the installed Claude Code binary
-(`~/.local/bin/claude` → a bun-compiled Mach-O; `strings` it and grep the embedded JS).
-They are transcribed with their derivations in the source — go there, not to memory:
+These were recovered by reading the strings of installed CLI binaries. They are transcribed
+with their derivations in the source — go there, not to memory:
 
-- Quota endpoint, headers, and response shape: `src/claude/usage.js`.
-- Keychain item naming per config directory: `src/claude/keychain.js`.
+- Claude Code quota endpoint, headers, and response shape: `src/claude/usage.js`.
+- Claude Code Keychain item naming per config directory: `src/claude/keychain.js`.
+- Grok CLI billing endpoint, headers, and credits response shape: `src/grok/usage.js`
+  (from `~/.grok/bin/grok` strings; auth file shape in `src/grok/auth.js`).
+- Codex / ChatGPT plan usage endpoint and response shape: `src/codex/usage.js`
+  (from `codex` binary strings + `~/.codex/auth.json`; auth in `src/codex/auth.js`).
 
-If Claude Code changes either, re-derive from the bundle rather than guessing. Both are
+If a CLI changes any of these, re-derive from the bundle rather than guessing. They are
 undocumented and unversioned; there is no public spec to check against.
 
 ## Ground rules for this tool
 
-- **Read-only against other tools' state.** Never write to the Keychain, to any Claude
-  config dir, or to `gh` config. Never refresh or rotate an OAuth token — refresh tokens
-  usually rotate, and a refresh outside Claude Code can invalidate the user's real session.
-  The only writable location is the tool's own cache (`$XDG_CACHE_HOME/hud`).
+- **Read-only against other tools' state.** Never write to the Keychain, to any Claude,
+  Codex, or Grok config dir, or to `gh` config. Never refresh or rotate an OAuth token —
+  refresh tokens usually rotate, and a refresh outside the real CLI can invalidate the
+  user's session. The only writable location is the tool's own cache (`$XDG_CACHE_HOME/hud`).
 - **Never print, log, or persist a token.** Errors carry `err.message` only, never a request
   config or a credentials object. `src/util.js:errMessage` exists for this.
 - **This repo is public.** No personal emails, machine-specific absolute paths, account
   identifiers, or real config-dir names in code, tests, fixtures, or docs. Fixtures use
   `example.com` and `/home/dev`. Sweep before committing.
 
-## The dashboard (`src/tui/`)
+## The dashboard (`src/tui.js` + `src/cli.js`)
 
-Bare `hud` on a TTY is a live full-screen dashboard; everything else is the one-shot report.
-`src/cli.js:wantsDashboard` is the only place that decides.
+Bare `hud` on a TTY is a live full-screen TUI; pipes, `--once`, `--json`, and section
+subcommands stay one-shot. `src/cli.js:shouldWatch` is the only place that decides.
 
-- Cadences, timeouts, backoff and width thresholds are all in `src/tui/config.js`. Change
-  refresh behaviour there, not in the loop.
-- Only `screen.js` and `app.js` touch the terminal or the clock. `paint.js`, `layout.js` and
-  `scheduler.js` are pure and are where the tests live — keep them that way, or the suite
-  stops passing without a TTY.
-- Lines are built as `{text, style}` segment arrays and coloured last (`paint.js`). Never
-  bake ANSI into a string before measuring or clipping it: escape bytes count as visible
-  width and truncation cuts them in half.
-- **Restoring the terminal is the failure that matters.** `screen.js:restore` is idempotent,
-  writes with `fs.writeSync` (a queued stream write can be lost during `process.on('exit')`),
-  and is wired to `q`, Ctrl-C, SIGINT/SIGTERM/SIGHUP, `uncaughtException` and `exit`. Signal
-  handlers must call `exit` themselves — handling a signal suppresses the default kill.
-- Verify terminal restoration by running it, not by reading it: drive `bin/hud.js` under
-  `script -q /dev/null` and check `stty -a` afterwards reports `icanon` and `echo`. To test
-  SIGWINCH, resize from *outside* the pty's session (`stty -f <pty> rows R cols C`); a
-  background job inside that session cannot do it.
+- Layout/colour live in `src/tui.js` (`renderTui`, theme, box drawing). The watch loop,
+  progressive collection, key bindings, and section network cache live in `src/cli.js`.
+- Network sections (claude, codex, grok, github) use a short disk cache under
+  `$XDG_CACHE_HOME/hud` (`src/cache.js`) so relaunch and ticks stay snappy; never cache
+  credentials or `raw` payloads.
+- Measure and truncate with `visibleWidth` / `truncate` in `src/tui.js` — never bake ANSI
+  into a string before measuring it.
+- **Restoring the terminal matters.** `leaveScreen` must run on quit paths; verify by
+  running `bin/hud.js` under a real TTY and checking `stty -a` still reports `icanon` and
+  `echo` afterwards.
 
 ## Testing
 
