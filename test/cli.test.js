@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
-import { parseArgs, parseKey, shouldWatch } from '../src/cli.js';
+import { collectAll, main, parseArgs, parseKey, waitForAbort, shouldWatch } from '../src/cli.js';
 import { bar, bytes, duration, percent, resetTime, tildify } from '../src/render.js';
 import { errMessage, withTimeout } from '../src/util.js';
 
@@ -153,4 +156,100 @@ test('errMessage never stringifies an arbitrary object', () => {
   assert.equal(errMessage('text'), 'text');
   assert.equal(errMessage({ token: 'secret' }), 'unknown error');
   assert.equal(errMessage(null), 'unknown error');
+});
+
+
+// --- Closing: quit must not wait for an in-flight tick -------------------------------
+
+test('waitForAbort resolves true when the signal aborts before the jobs settle', async () => {
+  const slow = new Promise((resolve) => setTimeout(resolve, 3000));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 100);
+  const started = Date.now();
+  const aborted = await waitForAbort([slow], controller.signal);
+  clearTimeout(timer);
+  const elapsed = Date.now() - started;
+
+  assert.equal(aborted, true, 'jobs were still running — the abort must win');
+  assert.ok(elapsed < 500, `must resolve on abort, not when the 3s job settles (took ${elapsed}ms)`);
+});
+
+test('waitForAbort resolves false when the jobs settle first', async () => {
+  const controller = new AbortController();
+  const aborted = await waitForAbort([Promise.resolve(1), Promise.resolve(2)], controller.signal);
+  assert.equal(aborted, false);
+});
+
+test('collectAll returns the seed immediately when quit is already in flight', async () => {
+  const sandbox = mkdtempSync(path.join(os.tmpdir(), 'hud-abort-'));
+  const env = {
+    HOME: sandbox,
+    PATH: path.join(sandbox, 'bin'),
+    XDG_CACHE_HOME: path.join(sandbox, 'cache'),
+  };
+  const { opts } = parseArgs([]);
+  const controller = new AbortController();
+  controller.abort();
+
+  const started = Date.now();
+  const results = await collectAll(opts, { home: sandbox, env, signal: controller.signal });
+  const elapsed = Date.now() - started;
+
+  assert.ok(elapsed < 500, `must not wait for any job (took ${elapsed}ms)`);
+  assert.equal(results.github.loading, true);
+  assert.equal(results.claude.loading, true);
+  assert.ok(
+    !['claude', 'codex', 'grok', 'github'].some(
+      (name) => existsSync(path.join(sandbox, 'cache', `${name}.json`)),
+    ),
+    'aborted collect must not have persisted network section caches',
+  );
+});
+
+test('q quits promptly and still restores the terminal', async () => {
+  const sandbox = mkdtempSync(path.join(os.tmpdir(), 'hud-quit-'));
+  const env = {
+    HOME: sandbox,
+    PATH: path.join(sandbox, 'bin'),
+    XDG_CACHE_HOME: path.join(sandbox, 'cache'),
+  };
+
+  const chunks = [];
+  let onKey = null;
+  const stdout = { isTTY: true, columns: 100, rows: 40, write: (s) => chunks.push(s) };
+  const stdin = {
+    isTTY: true,
+    resume() {},
+    pause() {},
+    setRawMode() {},
+    on(ev, fn) {
+      if (ev === 'data') onKey = fn;
+    },
+    off() {},
+  };
+
+  const started = Date.now();
+  const codePromise = main(['--interval', '30'], { home: sandbox, env, stdout, stdin });
+  // Wait for the first frame to land, so the quit falls inside the sleep (or a slow tick).
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline && !chunks.join('').includes('Claude')) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  onKey('q');
+  const code = await codePromise;
+  const elapsed = Date.now() - started;
+
+  assert.ok(Number.isInteger(code));
+  // Quit must land well inside the 30s redraw wait, whatever the tick state.
+  assert.ok(elapsed < 5000, `quit took ${elapsed}ms`);
+  assert.ok(
+    chunks.join('').includes('Claude'),
+    'first frame should have painted before quit',
+  );
+  // The terminal restore is the last thing written — no frame may repaint after leaving
+  // the alt buffer, even if a job settles in the background afterward.
+  assert.ok(
+    chunks.join('').endsWith('\x1b[?25h\x1b[?1049l\x1b[?1000l\x1b[?1006l'),
+    'expected the leave/mouse-off sequences last',
+  );
 });

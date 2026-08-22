@@ -174,13 +174,30 @@ function sanitizeForCache(name, data) {
 }
 
 /**
+ * Resolve `true` if `signal` aborts before `jobs` settle, `false` otherwise.
+ * Used so quit isn't held hostage to in-flight collection; the remaining jobs
+ * settle (or time out) in the background.
+ */
+export function waitForAbort(jobs, signal) {
+  return new Promise((resolve) => {
+    signal.addEventListener('abort', () => resolve(true), { once: true });
+    Promise.all(jobs).then(() => resolve(false));
+  });
+}
+
+/**
  * Collect wanted sections. Network sections use a short disk cache and optional
  * stale-while-revalidate. `onUpdate(partial)` fires after the cache seed and again
  * each time a live fetch settles — the TUI paints progressively off that.
+ *
+ * `signal`: when it aborts mid-collection (quit / SIGINT), resolves immediately with
+ * whatever has settled so far. The remaining jobs settle in the background; their only
+ * side effects are the cache-seeded paints (guarded off after quit) and writes to hud's
+ * own cache dir.
  */
 export async function collectAll(
   opts,
-  { home, env, refresh = false, diskRefresh = false, onUpdate, now = Date.now } = {},
+  { home, env, refresh = false, diskRefresh = false, onUpdate, signal, now = Date.now } = {},
 ) {
   const extraDirs = [...extraDirsFromEnv(env), ...opts.claudeDirs];
   const wanted = opts.section ? [opts.section] : SECTIONS;
@@ -323,6 +340,11 @@ export async function collectAll(
     );
   }
 
+  if (signal) {
+    // Quit (q / SIGINT) before or while collecting: hand back what has settled so far.
+    const aborted = signal.aborted || (await waitForAbort(jobs, signal));
+    if (aborted) return results;
+  }
   await Promise.all(jobs);
   return results;
 }
@@ -509,6 +531,7 @@ export async function main(
     version = '0.1.0',
     stdout = process.stdout,
     stdin = process.stdin,
+    home: homeOverride = os.homedir(),
     sleep = defaultSleep,
     signal,
     now = () => new Date(),
@@ -529,7 +552,7 @@ export async function main(
     return 0;
   }
 
-  const home = os.homedir();
+  const home = homeOverride;
   const watch = shouldWatch(opts, { isTTY: Boolean(stdout?.isTTY) });
   const theme = createTheme({
     color: wantColor({ env, isTTY: Boolean(stdout?.isTTY), flag: opts.color }),
@@ -558,7 +581,8 @@ export async function main(
   };
 
   const paint = (results) => {
-    if (!watch) return;
+    // A job that settles after quit must not repaint into the restored terminal.
+    if (!watch || stop?.aborted) return;
     lastResults = results;
     const { width, height } = termSize(stdout);
     clearFrame(stdout);
@@ -664,8 +688,11 @@ export async function main(
         refresh: forced,
         diskRefresh: forced && opts.refresh,
         onUpdate: watch ? paint : undefined,
+        // Quitting mid-tick must not hold the exit hostage to in-flight fetches/scans.
+        signal: watch ? stop : undefined,
       });
       code = exitCodeFor(results);
+      if (stop?.aborted) break; // quit while collecting: tear down now, partial frame is the last paint
 
       if (opts.json) {
         out(renderJson(results, opts));

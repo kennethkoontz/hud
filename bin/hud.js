@@ -20,3 +20,9 @@ try {
   console.error(`hud: ${errMessage(err)}`);
   process.exitCode = 1;
 }
+
+// TTY writes are synchronous, so by now the terminal restore (mouse off, cursor shown,
+// alt buffer left) has already been delivered. A hard exit also reaps any in-flight
+// fetch or disk survey a quit abandoned, so the shell prompt returns immediately
+// instead of the event loop draining those handles (up to ~60s on a cold tick).
+if (process.stdout.isTTY) process.exit(process.exitCode);
